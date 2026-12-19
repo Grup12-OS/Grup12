@@ -1,0 +1,7 @@
+# derleme ciktilari
+*.o
+/uretici_tuketici
+/uretici_tuketici_tsan
+
+# deneylerin buyuk ham loglari, ozetler repoda kalir
+outputs/*.log
