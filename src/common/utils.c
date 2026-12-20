@@ -7,6 +7,8 @@
 #include <pthread.h>
 #include <stdatomic.h>
 
+#define STOP_CHECK_MS 100  /* sleep_interruptible bayrağa en geç bu aralıkla bakar */
+
 static struct timespec start_time;
 static pthread_once_t start_once = PTHREAD_ONCE_INIT;
 
@@ -41,6 +43,17 @@ void sleep_ms(int ms) {
     /* bir sinyal uykuyu bölerse kalan süre kadar uyumaya devam edilir */
     while (nanosleep(&remaining, &remaining) == -1 && errno == EINTR) {
         continue;
+    }
+}
+
+void sleep_interruptible(int ms) {
+    int step;
+
+    /* uzun uyku parçalara bölünür, her parçadan sonra durdurma bayrağına bakılır */
+    while (ms > 0 && !stop_requested()) {
+        step = ms < STOP_CHECK_MS ? ms : STOP_CHECK_MS;
+        sleep_ms(step);
+        ms -= step;
     }
 }
 
