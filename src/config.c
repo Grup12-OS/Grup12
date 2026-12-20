@@ -125,7 +125,7 @@ static int is_thread_id(const char *s, size_t len) {
 static int parse_number(const char *s, size_t len, int *out) {
     long value = 0;
 
-    if (len == 0 || len > 7) {   /* MAX_VALUE 7 basamaklıdır, daha uzunu taşar */
+    if (len == 0) {
         return -1;
     }
     for (size_t i = 0; i < len; i++) {
@@ -133,6 +133,10 @@ static int parse_number(const char *s, size_t len, int *out) {
             return -1;
         }
         value = value * 10 + (s[i] - '0');
+        /* sınır aşılınca hemen durulur, böylece çok uzun sayılar long'u taşırmaz */
+        if (value > MAX_VALUE) {
+            return -1;
+        }
     }
     if (value < 1 || value > MAX_VALUE) {
         return -1;
@@ -244,11 +248,16 @@ static void add_thread(parser_t *p, int line, const char *id, size_t id_len,
 
 /* "ID:n" satırı: periyot. Thread daha sonra tanımlanabileceği için şimdilik saklanır. */
 static void add_period(parser_t *p, int line, const char *id, size_t id_len,
-                       const char *num, size_t num_len) {
+                       const char *num, size_t num_len, const char *raw) {
     period_src_t *period;
 
     if (!is_thread_id(id, id_len)) {
-        parse_error(p, line, "periyot satirinda gecersiz thread kimligi");
+        if (id_len == 1 && id[0] == 'T') {
+            parse_error(p, line,
+                        "taninmayan satir: \"%s\" (calisma suresi kucuk t ile yazilir: t:20)", raw);
+        } else {
+            parse_error(p, line, "taninmayan satir: \"%s\" (beklenen: P1:2 gibi periyot)", raw);
+        }
         return;
     }
     if (p->period_count == MAX_THREADS) {
@@ -314,7 +323,7 @@ static void parse_line(parser_t *p, int line, const char *s, const char *raw) {
     } else if (s[0] == 't' && s[1] == ':') {
         set_run_time(p, line, s + 2, len - 2);                                  /* t:20 */
     } else if (colon != NULL && strchr(s, '>') == NULL) {
-        add_period(p, line, s, (size_t)(colon - s), colon + 1, strlen(colon + 1));  /* P1:2 */
+        add_period(p, line, s, (size_t)(colon - s), colon + 1, strlen(colon + 1), raw);  /* P1:2 */
     } else if (strchr(s, '>') != NULL && strchr(s, ':') == NULL && strchr(s, '[') == NULL) {
         parse_link(p, line, s, raw);
     } else {
@@ -339,6 +348,40 @@ static void trim_for_message(char *dst, size_t size, const char *src) {
     }
     memcpy(dst, src, len);
     dst[len] = '\0';
+}
+
+enum { LINE_OK, LINE_EOF, LINE_TOO_LONG, LINE_HAS_NUL };
+
+/* Dosyadan bir satır okur ve satır sonunu atar. Satır sonu olarak "\n", "\r\n" ve tek "\r"
+   kabul edilir. Sığmayan satırın kalanı okunup atılır, böylece satır numaraları kaymaz.
+   fgets kullanılmaz, çünkü satırdaki NUL baytından sonrasını sessizce yok sayar. */
+static int read_line(FILE *f, char *buf, size_t size) {
+    size_t len = 0;
+    int status = LINE_OK;
+    int ch;
+
+    while ((ch = fgetc(f)) != EOF && ch != '\n') {
+        if (ch == '\r') {
+            int next = fgetc(f);
+
+            if (next != '\n' && next != EOF) {
+                ungetc(next, f);
+            }
+            break;
+        }
+        if (ch == '\0') {
+            status = LINE_HAS_NUL;
+        } else if (len + 1 < size) {
+            buf[len++] = (char)ch;
+        } else if (status == LINE_OK) {
+            status = LINE_TOO_LONG;
+        }
+    }
+    buf[len] = '\0';
+    if (ch == EOF && len == 0 && status == LINE_OK) {
+        return LINE_EOF;   /* son satır boşsa ya da dosya bittiyse */
+    }
+    return status;
 }
 
 /* Dosya bitince yapılan kontroller: tampon adlarını numaraya çevirir, periyotları eşleştirir,
@@ -412,23 +455,21 @@ int config_load(const char *path, config_t *cfg) {
         return -1;
     }
 
-    while (fgets(buf, sizeof buf, f) != NULL) {
-        size_t len = strlen(buf);
+    for (;;) {
+        int status = read_line(f, buf, sizeof buf);
         char *s = buf;
 
+        if (status == LINE_EOF) {
+            break;
+        }
         line++;
-        /* satır tampona sığmadıysa kalanını okuyup atar, satır sayısı kaymasın */
-        if (len == sizeof buf - 1 && buf[len - 1] != '\n') {
-            int ch = fgetc(f);
-
-            if (ch != EOF && ch != '\n') {
-                while ((ch = fgetc(f)) != EOF && ch != '\n') {
-                    continue;
-                }
-                parse_error(&p, line, "satir cok uzun (en fazla %d karakter)", LINE_LEN - 1);
-                continue;
-            }
-            /* tam sığan son satır ya da tam sığan satır + '\n': normal işlenir */
+        if (status == LINE_TOO_LONG) {
+            parse_error(&p, line, "satir cok uzun (en fazla %d karakter)", LINE_LEN - 1);
+            continue;
+        }
+        if (status == LINE_HAS_NUL) {
+            parse_error(&p, line, "satirda gecersiz karakter (NUL) var, dosya metin dosyasi degil");
+            continue;
         }
         /* Windows'ta "UTF-8 BOM" ile kaydedilmiş dosyalarda ilk 3 bayt atlanır */
         if (line == 1 && (unsigned char)s[0] == 0xEF && (unsigned char)s[1] == 0xBB
