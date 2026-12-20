@@ -16,6 +16,7 @@ typedef struct {
 typedef struct {
     int    id;
     char   name;
+    const config_t *cfg;            /* loglarda thread adını bulmak için */
     item_t *items;
     int    capacity, head, tail, count;
     long long total_in, total_out;  /* doğruluk kontrolü: eklenen / çıkarılan toplam öğe */
@@ -30,8 +31,9 @@ typedef struct {
     buffer_t *buffers;
 } thread_arg_t;
 
-/* Tamponu capacity gözle kurar. Bellek ya da semafor hatasında -1 döndürür. */
-int buffer_create(buffer_t *b, int id, char name, int capacity);
+/* Tamponu cfg->buffers[id]'deki ad ve boyutla kurar. Hata olursa -1 döndürür.
+   cfg saklanır, tampon kullanıldığı sürece geçerli kalmalıdır. */
+int buffer_create(buffer_t *b, int id, const config_t *cfg);
 
 /* Tamponun belleğini ve senkronizasyon nesnelerini bırakır. Thread'ler bittikten sonra çağrılır. */
 void buffer_destroy(buffer_t *b);
@@ -50,7 +52,8 @@ int buffer_remove(buffer_t *b, int tid, item_t *out);
 int buffer_wait_item(buffer_t *b, int tid);
 int buffer_wait_slot(buffer_t *b, int tid);
 
-/* Kuyruğa ekler ve kuyruktan alır. Kendileri kilitlemez, tamponun kilidi tutulurken çağrılır. */
+/* Kuyruğa ekler ve kuyruktan alır. Kendileri kilitlemez, tamponun kilidi tutulurken çağrılır.
+   insert_time'ı buffer_put doldurur, böylece tamponda bekleme süresi tam ekleme anında başlar. */
 void buffer_put(buffer_t *b, item_t item);
 item_t buffer_take(buffer_t *b);
 
@@ -58,7 +61,8 @@ item_t buffer_take(buffer_t *b);
 void buffer_post_item(buffer_t *b);
 void buffer_post_slot(buffer_t *b);
 
-/* Tamponun o anki durumu. Diğer thread'ler çalışırken sonuç hemen eskiyebilir. */
+/* Tamponun o anki durumu. Diğer thread'ler çalışırken sonuç hemen eskiyebilir.
+   Bu üç fonksiyon kilidi kendisi alır, tamponun kilidi tutulurken çağrılmaz. */
 int buffer_is_full(buffer_t *b);
 int buffer_is_empty(buffer_t *b);
 
