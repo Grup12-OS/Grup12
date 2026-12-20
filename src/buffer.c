@@ -101,6 +101,9 @@ int buffer_insert(buffer_t *b, int tid, item_t item) {
         return 1;
     }
     buffer_put(b, item);
+    /* doluluk kilit tutulurken basılır, böylece logdaki değer ekleme anındaki gerçek değerdir */
+    log_event("%s uretti: %d -> %c (%c: %d/%d)", b->cfg->threads[tid].name, item.value,
+              b->name, b->name, b->count, b->capacity);
     tracked_unlock(tid, b->id);
     buffer_post_item(b);
     return 0;
@@ -115,6 +118,8 @@ int buffer_remove(buffer_t *b, int tid, item_t *out) {
         return 1;
     }
     *out = buffer_take(b);
+    log_event("%s tuketti: %d <- %c (%c: %d/%d)", b->cfg->threads[tid].name, out->value,
+              b->name, b->name, b->count, b->capacity);
     tracked_unlock(tid, b->id);
     buffer_post_slot(b);
     return 0;

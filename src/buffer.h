@@ -38,10 +38,12 @@ int buffer_create(buffer_t *b, int id, const config_t *cfg);
 /* Tamponun belleğini ve senkronizasyon nesnelerini bırakır. Thread'ler bittikten sonra çağrılır. */
 void buffer_destroy(buffer_t *b);
 
-/* Öğeyi ekler, tampon doluysa yer açılmasını bekler. 0: eklendi, 1: süre bitti. */
+/* Öğeyi ekler, tampon doluysa yer açılmasını bekler. 0: eklendi, 1: süre bitti.
+   "uretti" logunu kilit tutulurken kendisi basar. */
 int buffer_insert(buffer_t *b, int tid, item_t item);
 
-/* En eski öğeyi out'a alır, tampon boşsa öğe gelmesini bekler. 0: alındı, 1: süre bitti. */
+/* En eski öğeyi out'a alır, tampon boşsa öğe gelmesini bekler. 0: alındı, 1: süre bitti.
+   "tuketti" logunu kilit tutulurken kendisi basar. */
 int buffer_remove(buffer_t *b, int tid, item_t *out);
 
 /* Aşağıdaki parçalar ara tüketici içindir: iki tamponun kilidini birlikte tuttuğu için
