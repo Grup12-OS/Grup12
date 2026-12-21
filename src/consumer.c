@@ -23,40 +23,16 @@
 /* Ara tüketicinin bir aktarım denemesinin sonucu */
 typedef enum { TRANSFER_DONE, TRANSFER_STOP, TRANSFER_ROLLBACK } transfer_result_t;
 
-/* Tek kilit alır. 0: alındı, 1: süre bitti. Basit tüketici başka kilit tutmadığı için
-   2 (kurban seçildi) gelirse bırakacak bir şeyi yoktur, aynı kilidi yeniden ister. */
-static int lock_single(int tid, int bid) {
-    int result;
-
-    do {
-        result = tracked_lock(tid, bid);
-    } while (result == 2);
-    return result;
-}
-
-/* Basit tüketici: öğe gelmesini bekler, alır, loglar, işlem süresi kadar uyur. */
+/* Basit tüketici: öğe gelmesini bekler, alır, işlem süresi kadar uyur.
+   Bekleme, kilit ve "tuketti" logu buffer_remove içinde. */
 static void run_consumer(int tid, const thread_cfg_t *self, buffer_t *in) {
     item_t item;
-    long long waited;
 
     while (!stop_requested()) {
-        /* önce semafor, sonra kilit: kilit tutarken beklenirse üretici öğe koyamaz */
-        if (buffer_wait_item(in, tid) != 0) {
+        if (buffer_remove(in, tid, &item) != 0) {
             break;
         }
-        if (lock_single(tid, in->id) != 0) {
-            buffer_post_item(in);   /* öğe tamponda kaldı, ayrılan hak geri verilir */
-            break;
-        }
-        item = buffer_take(in);
-        waited = now_ms() - item.insert_time;
-        /* count kilit tutulurken okunur, böylece logdaki doluluk o anki gerçek değerdir */
-        log_event("%s tuketti: %d <- %c (%c: %d/%d)", self->name, item.value, in->name,
-                  in->name, in->count, in->capacity);
-        tracked_unlock(tid, in->id);
-        buffer_post_slot(in);
-
-        metrics_consumed(tid, in->id, waited);
+        metrics_consumed(tid, in->id, now_ms() - item.insert_time);
         sleep_interruptible(self->period_ms);
     }
 }
