@@ -3,6 +3,8 @@
 #define DEADLOCK_H
 
 #include <pthread.h>
+#include <stdio.h>
+
 #include "config.h"
 
 /* Bir thread'in o anda neyi beklediği */
@@ -27,7 +29,12 @@ int  ordered_mode(void);
 int  monitor_start(void);
 void monitor_stop(void);
 
-/* Özet tablo için tespit edilen kilitlenme ve geri alma sayıları */
+/* Özet tablo için bekleme grafında bulunan kilitlenme ve geri alma sayıları.
+   Her kilitlenme bir kurbanla çözüldüğü için iki sayı eşit olur. */
 void deadlock_stats(int *deadlocks, int *rollbacks);
+
+/* Kilit başına çekişmeyi (kaç kez beklendi, aynı anda en fazla kaç thread bekledi) ve
+   tampon kilitlenmesi sayısını out'a yazar. Thread'ler bittikten sonra çağrılır. */
+void deadlock_print_contention(FILE *out);
 
 #endif
