@@ -1,0 +1,25 @@
+6 KOSUNUN KARSILASTIRMASI (her kosu 60 s)
+
+                 toplam  son tuk.  tamponda   kilit  semafor  bloke  kilit-  geri    CPU
+deney             oge/s     oge/s   ort. ms ort. ms  ort. ms      %   lenme  alma      %  dogruluk
+1 Dusuk yuk      193.04    193.04      3.81     0.2      0.1    0.4       0     0    4.1  TAMAM
+2 Yuksek yuk     964.76    964.76      8.36     0.3      0.2    1.0       0     0   17.0  TAMAM
+3 Kilitlenme     104.88     75.51     69.90    38.6     34.4   77.5     530   530    3.8  TAMAM
+3 --sirali       278.02    184.57     28.10    13.7      9.1   46.4       0     0    8.0  TAMAM
+4 Darbogaz        79.29     79.29      0.20     0.2    115.6   65.5       0     0    2.6  TAMAM
+5 Dongusel        59.11     19.73      7.43   125.3    157.5   78.2       7     7    1.8  TAMAM
+
+DENEY 5 TEKRARLARI
+kosu             toplam  son tuk.  tamponda  bloke  kilit-  geri
+                  oge/s     oge/s   ort. ms      %   lenme  alma  dogruluk
+script            59.11     19.73      7.43   78.2       7     7  TAMAM
+tekrar 1          14.31      6.41    331.77   92.0     573   573  TAMAM
+tekrar 2          17.85     14.19    119.02   85.8     240   240  TAMAM
+tekrar 3          12.53      5.87    386.67   92.5     589   589  TAMAM
+
+toplam   : saniyede butun tamponlardan alinan oge (aktarilan oge her tamponda sayilir)
+son tuk. : sadece son tuketicilerin aldigi oge, aktarimlar haric
+tamponda : bir ogenin tamponda ortalama bekleme suresi
+kilit, semafor : bekleme basina ortalama sure
+bloke    : thread basina ortalama bloke suresinin calisma suresine orani
+CPU      : tek cekirdege gore yuzde
