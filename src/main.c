@@ -1,5 +1,5 @@
 /* Programın giriş noktası: yapılandırmayı okur, tamponları ve thread'leri kurar,
-   süre dolunca thread'leri durdurup bekler. */
+   süre dolunca thread'leri durdurup bekler, doğruluk kontrolünü ve özeti basar. */
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -46,9 +46,9 @@ static int parse_args(int argc, char *argv[], options_t *opt) {
     return 0;
 }
 
-/* Log dosyasının yolunu config adından üretir: configs/deney3.conf -> outputs/deney3.log,
-   --sirali ile outputs/deney3_sirali.log. Böylece her koşunun logu ayrı dosyada kalır. */
-static int make_log_path(const options_t *opt, char *path, size_t size) {
+/* Çıktı dosyalarının ortak önekini config adından üretir: configs/deney3.conf -> outputs/deney3,
+   --sirali ile outputs/deney3_sirali. Böylece her koşunun logu ve özeti ayrı dosyada kalır. */
+static int make_output_base(const options_t *opt, char *path, size_t size) {
     const char *name = strrchr(opt->config_path, '/');
     size_t len;
     int written;
@@ -58,7 +58,7 @@ static int make_log_path(const options_t *opt, char *path, size_t size) {
     if (len > 5 && strcmp(name + len - 5, ".conf") == 0) {
         len -= 5;
     }
-    written = snprintf(path, size, "%s/%.*s%s.log", OUTPUT_DIR, (int)len, name,
+    written = snprintf(path, size, "%s/%.*s%s", OUTPUT_DIR, (int)len, name,
                        opt->ordered ? "_sirali" : "");
     if (written < 0 || (size_t)written >= size) {
         fprintf(stderr, "Hata: config dosyasinin adi cok uzun: %s\n", opt->config_path);
@@ -71,6 +71,56 @@ static int make_log_path(const options_t *opt, char *path, size_t size) {
 static int make_output_dir(void) {
     if (mkdir(OUTPUT_DIR, 0755) != 0 && errno != EEXIST) {
         fprintf(stderr, "Hata: %s klasoru olusturulamadi: %s\n", OUTPUT_DIR, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+/* Her tampon için eklenen = çıkarılan + kalan dengesini kontrol eder ve out'a yazar.
+   Kayıp ya da iki kez tüketilen öğe olsaydı denge bozulurdu. Hepsi tutarsa 0 döndürür. */
+static int check_balance(FILE *out, const buffer_t *buffers, int count) {
+    int failed = 0;
+
+    for (int i = 0; i < count; i++) {
+        const buffer_t *b = &buffers[i];
+        int ok = (b->total_in == b->total_out + b->count);
+
+        fprintf(out, "DOGRULUK %c: uretilen %lld = tuketilen %lld + kalan %d -> %s\n", b->name,
+                b->total_in, b->total_out, b->count, ok ? "TAMAM" : "HATA");
+        if (!ok) {
+            failed = 1;
+        }
+    }
+    return failed;
+}
+
+/* Doğruluk kontrolünü, metrik tablosunu ve kilitlenme sayılarını out'a yazar.
+   Ekrana ve özet dosyasına aynı metin gitsin diye iki kez çağrılır. */
+static int print_report(FILE *out, const buffer_t *buffers, int count, double elapsed_s) {
+    int deadlocks, rollbacks;
+    int failed;
+
+    failed = check_balance(out, buffers, count);
+    fprintf(out, "\n");
+    metrics_print_summary(out, elapsed_s);
+    deadlock_stats(&deadlocks, &rollbacks);
+    fprintf(out, "Kilitlenme: %d (dakikada %.2f), geri alma: %d\n", deadlocks,
+            elapsed_s > 0 ? deadlocks * 60.0 / elapsed_s : 0.0, rollbacks);
+    return failed;
+}
+
+/* Raporu özet dosyasına yazar. Dosya açılamazsa -1 döndürür. */
+static int write_summary_file(const char *path, const buffer_t *buffers, int count,
+                              double elapsed_s) {
+    FILE *f = fopen(path, "w");
+
+    if (f == NULL) {
+        fprintf(stderr, "Hata: ozet dosyasi acilamadi: %s (%s)\n", path, strerror(errno));
+        return -1;
+    }
+    print_report(f, buffers, count, elapsed_s);
+    if (fclose(f) != 0) {
+        fprintf(stderr, "Hata: ozet dosyasi yazilamadi: %s\n", path);
         return -1;
     }
     return 0;
@@ -113,16 +163,23 @@ int main(int argc, char *argv[]) {
     thread_arg_t args[MAX_THREADS];
     pthread_t threads[MAX_THREADS];
     pthread_mutex_t *locks[MAX_BUFFERS];
-    char log_path[PATH_LEN];
+    char base[PATH_LEN];
+    char log_path[PATH_LEN + 16];
+    char summary_path[PATH_LEN + 16];
+    long long start_ms;
+    double elapsed_s;
+    int failed;
     options_t opt;
 
     if (parse_args(argc, argv, &opt) != 0) {
         fprintf(stderr, "Kullanim: %s <config_dosyasi> [-q] [--sirali]\n", argv[0]);
         return 1;
     }
-    if (make_log_path(&opt, log_path, sizeof log_path) != 0 || make_output_dir() != 0) {
+    if (make_output_base(&opt, base, sizeof base) != 0 || make_output_dir() != 0) {
         return 1;
     }
+    snprintf(log_path, sizeof log_path, "%s.log", base);
+    snprintf(summary_path, sizeof summary_path, "%s_ozet.txt", base);
     /* loglardaki 0 ms bu çağrıyla başlar */
     if (logger_init(log_path, opt.quiet) != 0) {
         return 1;
@@ -154,6 +211,7 @@ int main(int argc, char *argv[]) {
         logger_close();
         return 1;
     }
+    start_ms = now_ms();
     if (start_threads(&cfg, buffers, args, threads) != 0) {
         monitor_stop();
         destroy_buffers(buffers, cfg.buffer_count);
@@ -169,8 +227,18 @@ int main(int argc, char *argv[]) {
     }
     /* monitor çalışan thread'leri izlediği için onlar bittikten sonra durdurulur */
     monitor_stop();
+    /* verim gerçek süreye bölünür: kapanış t'yi birkaç ms aşabilir */
+    elapsed_s = (now_ms() - start_ms) / 1000.0;
+
+    /* thread'ler bittiği için tampon alanları kilitsiz okunabilir */
+    fflush(stdout);
+    failed = print_report(stdout, buffers, cfg.buffer_count, elapsed_s);
+    fflush(stdout);
+    if (write_summary_file(summary_path, buffers, cfg.buffer_count, elapsed_s) != 0) {
+        failed = 1;
+    }
 
     destroy_buffers(buffers, cfg.buffer_count);
     logger_close();
-    return 0;
+    return failed ? 1 : 0;
 }
