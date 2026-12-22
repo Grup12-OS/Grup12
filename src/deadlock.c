@@ -110,8 +110,6 @@ static void record_acquired(int tid, int bid) {
     states[tid].held++;
     states[tid].kind = WAIT_NONE;
     states[tid].bid = -1;
-    /* kilit iptal bayrağı görülmeden alındıysa bayrak artık geçersizdir */
-    states[tid].cancel = 0;
     pthread_mutex_unlock(&table_mutex);
     log_event("Is parcacigi %s, %c kilidini aldi", thread_name(tid), buffer_name(bid));
 }
@@ -127,6 +125,16 @@ static long long clear_wait(int tid) {
     states[tid].bid = -1;
     pthread_mutex_unlock(&table_mutex);
     return waited;
+}
+
+/* İzleme thread'i tid'i kurban seçtiyse 1 döndürür. */
+static int is_cancelled(int tid) {
+    int cancel;
+
+    pthread_mutex_lock(&table_mutex);
+    cancel = states[tid].cancel;
+    pthread_mutex_unlock(&table_mutex);
+    return cancel;
 }
 
 /* Kurban seçilen thread'in iptal bayrağını sıfırlar ve geri almayı sayar.
@@ -154,7 +162,6 @@ static void accept_rollback(int tid) {
 
 int tracked_lock(int tid, int bid) {
     struct timespec deadline;
-    int cancel;
     int rc;
 
     /* kilit boştaysa bekleme kaydı açılmaz, tablo her alışta gereksiz yere güncellenmez */
@@ -177,33 +184,27 @@ int tracked_lock(int tid, int bid) {
     pthread_mutex_unlock(&table_mutex);
 
     /* kayıt her zaman aşımında silinmez; silinirse izleme thread'i kenarı göremeyebilir */
-    for (;;) {
+    do {
         deadline_after_ms(&deadline, LOCK_STEP_MS);
         rc = pthread_mutex_timedlock(buffer_locks[bid], &deadline);
+    } while (rc == ETIMEDOUT && !is_cancelled(tid) && !stop_requested());
+    metrics_wait(tid, 1, clear_wait(tid));
+
+    /* Kayıt silindikten sonra bakılır, çünkü artık beklemeyen thread kurban seçilemez.
+       Süre biterken karşı thread önce çekilirse kurban kilidi alabilir; o zaman da geri alma
+       yapılır, böylece sayılan her kilitlenmenin bir geri alması olur. */
+    if (is_cancelled(tid)) {
         if (rc == 0) {
-            metrics_wait(tid, 1, clear_wait(tid));
-            record_acquired(tid, bid);
-            return 0;
+            pthread_mutex_unlock(buffer_locks[bid]);
         }
-        if (rc != ETIMEDOUT) {
-            metrics_wait(tid, 1, clear_wait(tid));
-            return 1;
-        }
-        /* iptal önce kontrol edilir: kurban süre biterken seçildiyse de geri alma yapılır,
-           böylece sayılan her kilitlenmenin bir geri alması olur */
-        pthread_mutex_lock(&table_mutex);
-        cancel = states[tid].cancel;
-        pthread_mutex_unlock(&table_mutex);
-        if (cancel) {
-            metrics_wait(tid, 1, clear_wait(tid));
-            accept_rollback(tid);
-            return 2;
-        }
-        if (stop_requested()) {
-            metrics_wait(tid, 1, clear_wait(tid));
-            return 1;
-        }
+        accept_rollback(tid);
+        return 2;
     }
+    if (rc != 0) {
+        return 1;
+    }
+    record_acquired(tid, bid);
+    return 0;
 }
 
 void tracked_unlock(int tid, int bid) {
