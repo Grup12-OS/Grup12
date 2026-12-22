@@ -1,0 +1,37 @@
+DOGRULUK A: uretilen 628 = tuketilen 623 + kalan 5 -> TAMAM
+DOGRULUK B: uretilen 238 = tuketilen 237 + kalan 1 -> TAMAM
+TAMPON A: program sonunda 5/5, dolu
+TAMPON B: program sonunda 1/5, kismen dolu
+
+=============================== OZET ===============================
+Calisma suresi: 60.09 s
+
+TAMPONLAR
+tampon   eklenen  tuketilen  verim (oge/s)  tamponda ort. bekleme (ms)
+A            628        623          10.37                      167.41
+B            238        237           3.94                      763.82
+TOPLAM       866        860          14.31                      331.77
+
+THREAD'LER (bekleme: adet / ortalama ms, bloke: kilit + semafor beklemesi)
+thread  uretti  tuketti    kilit bekleme   semafor bekleme  bloke (ms)  bloke %  geri alma
+P1         198        0     113 /  124.5     147 /  177.3       40132     66.8          0
+P2         193        0     106 /  165.9     138 /  168.0       40764     67.8          0
+C1         120      120     227 /  144.3     188 /  132.0       57586     95.8         72
+C2         118      118     223 /  139.4     179 /  148.5       57664     96.0         72
+C3          38       38     166 /  137.9     147 /  242.6       58544     97.4         71
+C4          33       33     158 /  146.5     151 /  234.8       58600     97.5         72
+C5          50       50     162 /  147.4     160 /  215.4       58334     97.1         72
+C6          33       33     162 /  143.3     149 /  236.9       58515     97.4         72
+C7          58       58     153 /  139.7     172 /  214.2       58225     96.9         70
+C8          25       25     156 /  150.3     137 /  256.9       58638     97.6         72
+C9           0      193      77 /  213.6     181 /  229.8       58041     96.6          0
+C10          0      192      80 /  213.0     179 /  229.0       58034     96.6          0
+TOPLAM     866      860    1783 /  149.7    1928 /  205.5      663077     92.0        573
+
+CPU zamani: kullanici 0.26 s + sistem 0.72 s = 0.98 s
+CPU kullanimi: gercek sureye orani %1.6 (12 cekirdek, en fazla %1200)
+
+CEKISME A: kilit 1033 kez beklendi, ayni anda en fazla 4 thread bekledi
+CEKISME B: kilit 750 kez beklendi, ayni anda en fazla 4 thread bekledi
+Tampon kilitlenmesi: 0
+Kilitlenme: 573 (dakikada 572.13), geri alma: 573
