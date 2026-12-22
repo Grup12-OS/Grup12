@@ -1,0 +1,41 @@
+DOGRULUK A: uretilen 57943 = tuketilen 57933 + kalan 10 -> TAMAM
+TAMPON A: program sonunda 10/20, kismen dolu
+
+=============================== OZET ===============================
+Calisma suresi: 60.05 s
+
+TAMPONLAR
+tampon   eklenen  tuketilen  verim (oge/s)  tamponda ort. bekleme (ms)
+A          57943      57933         964.76                        8.36
+TOPLAM     57943      57933         964.76                        8.36
+
+THREAD'LER (bekleme: adet / ortalama ms, bloke: kilit + semafor beklemesi)
+thread  uretti  tuketti    kilit bekleme   semafor bekleme  bloke (ms)  bloke %  geri alma
+P1        5795        0    1808 /    0.3       0 /    0.0         604      1.0          0
+P2        5794        0    1715 /    0.4       0 /    0.0         627      1.0          0
+P3        5794        0    1794 /    0.3       0 /    0.0         556      0.9          0
+P4        5794        0    1796 /    0.4       0 /    0.0         645      1.1          0
+P5        5795        0    1900 /    0.3       0 /    0.0         629      1.0          0
+P6        5794        0    1773 /    0.3       0 /    0.0         607      1.0          0
+P7        5795        0    1810 /    0.3       0 /    0.0         593      1.0          0
+P8        5794        0    1725 /    0.4       0 /    0.0         635      1.1          0
+P9        5795        0    1814 /    0.3       0 /    0.0         601      1.0          0
+P10       5793        0    1714 /    0.3       0 /    0.0         585      1.0          0
+C1           0     5794    1811 /    0.3       4 /    0.2         629      1.0          0
+C2           0     5794    1876 /    0.3       4 /    0.0         548      0.9          0
+C3           0     5792    1887 /    0.3       5 /    0.6         653      1.1          0
+C4           0     5794    1843 /    0.3       4 /    0.0         614      1.0          0
+C5           0     5793    1784 /    0.3       4 /    0.2         624      1.0          0
+C6           0     5794    1833 /    0.3       2 /    0.0         609      1.0          0
+C7           0     5792    1810 /    0.3       6 /    0.0         583      1.0          0
+C8           0     5793    1863 /    0.3       6 /    0.3         555      0.9          0
+C9           0     5793    1822 /    0.3       6 /    0.3         636      1.1          0
+C10          0     5794    1786 /    0.3       6 /    0.0         584      1.0          0
+TOPLAM   57943    57933   36164 /    0.3      47 /    0.2       12117      1.0          0
+
+CPU zamani: kullanici 3.23 s + sistem 7.00 s = 10.23 s
+CPU kullanimi: gercek sureye orani %17.0 (12 cekirdek, en fazla %1200)
+
+CEKISME A: kilit 36164 kez beklendi, ayni anda en fazla 17 thread bekledi
+Tampon kilitlenmesi: 0
+Kilitlenme: 0 (dakikada 0.00), geri alma: 0

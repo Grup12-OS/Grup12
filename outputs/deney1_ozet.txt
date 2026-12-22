@@ -1,0 +1,25 @@
+DOGRULUK A: uretilen 11595 = tuketilen 11593 + kalan 2 -> TAMAM
+TAMPON A: program sonunda 2/6, kismen dolu
+
+=============================== OZET ===============================
+Calisma suresi: 60.06 s
+
+TAMPONLAR
+tampon   eklenen  tuketilen  verim (oge/s)  tamponda ort. bekleme (ms)
+A          11595      11593         193.04                        3.81
+TOPLAM     11595      11593         193.04                        3.81
+
+THREAD'LER (bekleme: adet / ortalama ms, bloke: kilit + semafor beklemesi)
+thread  uretti  tuketti    kilit bekleme   semafor bekleme  bloke (ms)  bloke %  geri alma
+P1        5798        0    1109 /    0.2       0 /    0.0         209      0.3          0
+P2        5797        0     957 /    0.2       0 /    0.0         153      0.3          0
+C1           0     5798     831 /    0.1    1518 /    0.1         303      0.5          0
+C2           0     5795     833 /    0.2    1497 /    0.1         339      0.6          0
+TOPLAM   11595    11593    3730 /    0.2    3015 /    0.1        1004      0.4          0
+
+CPU zamani: kullanici 0.81 s + sistem 1.62 s = 2.44 s
+CPU kullanimi: gercek sureye orani %4.1 (12 cekirdek, en fazla %1200)
+
+CEKISME A: kilit 3730 kez beklendi, ayni anda en fazla 3 thread bekledi
+Tampon kilitlenmesi: 0
+Kilitlenme: 0 (dakikada 0.00), geri alma: 0
