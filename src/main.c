@@ -94,15 +94,35 @@ static int check_balance(FILE *out, const buffer_t *buffers, int count) {
     return failed;
 }
 
+/* Tamponların program sonundaki doluluğunu yazar. Darboğazın yönünü gösterir: dolu kalan
+   tamponda tüketiciler, boş kalanda üreticiler yetişememiştir (örneğin Deney 4). */
+static void print_fill(FILE *out, buffer_t *buffers, int count) {
+    for (int i = 0; i < count; i++) {
+        buffer_t *b = &buffers[i];
+        const char *state = "kismen dolu";
+
+        if (buffer_is_full(b)) {
+            state = "dolu";
+        } else if (buffer_is_empty(b)) {
+            state = "bos";
+        }
+        fprintf(out, "TAMPON %c: program sonunda %d/%d, %s\n", b->name, buffer_count(b),
+                b->capacity, state);
+    }
+}
+
 /* Doğruluk kontrolünü, metrik tablosunu ve kilitlenme sayılarını out'a yazar.
    Ekrana ve özet dosyasına aynı metin gitsin diye iki kez çağrılır. */
-static int print_report(FILE *out, const buffer_t *buffers, int count, double elapsed_s) {
+static int print_report(FILE *out, buffer_t *buffers, int count, double elapsed_s) {
     int deadlocks, rollbacks;
     int failed;
 
     failed = check_balance(out, buffers, count);
+    print_fill(out, buffers, count);
     fprintf(out, "\n");
     metrics_print_summary(out, elapsed_s);
+    fprintf(out, "\n");
+    deadlock_print_contention(out);
     deadlock_stats(&deadlocks, &rollbacks);
     fprintf(out, "Kilitlenme: %d (dakikada %.2f), geri alma: %d\n", deadlocks,
             elapsed_s > 0 ? deadlocks * 60.0 / elapsed_s : 0.0, rollbacks);
@@ -110,7 +130,7 @@ static int print_report(FILE *out, const buffer_t *buffers, int count, double el
 }
 
 /* Raporu özet dosyasına yazar. Dosya açılamazsa -1 döndürür. */
-static int write_summary_file(const char *path, const buffer_t *buffers, int count,
+static int write_summary_file(const char *path, buffer_t *buffers, int count,
                               double elapsed_s) {
     FILE *f = fopen(path, "w");
 
@@ -236,6 +256,9 @@ int main(int argc, char *argv[]) {
     fflush(stdout);
     if (write_summary_file(summary_path, buffers, cfg.buffer_count, elapsed_s) != 0) {
         failed = 1;
+    } else {
+        /* -q modunda olaylar ekranda görünmediği için tam logun yeri burada söylenir */
+        log_summary("Tam log: %s, ozet: %s", log_path, summary_path);
     }
 
     destroy_buffers(buffers, cfg.buffer_count);
