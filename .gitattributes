@@ -1,0 +1,2 @@
+# Windows'ta klonlansa da script'ler LF kalir, yoksa bash calistiramaz
+*.sh text eol=lf
