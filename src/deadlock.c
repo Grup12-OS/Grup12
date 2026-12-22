@@ -5,6 +5,7 @@
 #include "deadlock.h"
 
 #include <errno.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -30,7 +31,8 @@ typedef struct {
 /* Bir kilidin çekişme sayaçları. */
 typedef struct {
     long long waits;  /* kilit hemen alınamadığı için beklenen sayısı */
-    int max_waiters;  /* bir taramada aynı anda bekleyen en fazla thread */
+    int waiters;      /* şu anda bu kilidi bekleyen thread sayısı */
+    int max_waiters;  /* aynı anda bekleyen en fazla thread */
 } lock_stats_t;
 
 static const config_t *config;
@@ -42,11 +44,12 @@ static pthread_mutex_t table_mutex = PTHREAD_MUTEX_INITIALIZER;
 static thread_state_t states[MAX_THREADS];
 static int holder[MAX_BUFFERS];  /* kilidi tutan thread, boşsa -1 */
 static lock_stats_t lock_stats[MAX_BUFFERS];
-static int deadlock_count = 0;
+static int deadlock_count = 0;        /* bekleme grafında bulunan kilit çevrimleri */
+static int buffer_deadlock_count = 0; /* tampon bağımlılığından doğan kilitlenmeler */
 static int rollback_count = 0;
 
-/* Tampon kilitlenmesi sürdükçe tek olay sayılsın diye son görülen thread kümesi */
-static uint64_t last_stuck = 0;
+/* Tampon kilitlenmesi sürdükçe tek olay sayılsın diye: takılı thread varken 1 */
+static int stuck_active = 0;
 
 static pthread_t monitor_thread;
 static int monitor_running = 0; /* table_mutex ile korunur */
@@ -57,6 +60,27 @@ static const char *thread_name(int tid) {
 
 static char buffer_name(int bid) {
     return config->buffers[bid].name;
+}
+
+/* msg'nin pos'tan sonrasına yazar. Yer biterse metin kesilir ama tamponun dışına taşmaz;
+   çok thread takıldığında mesaj tampona sığmayabilir. */
+static void append(char *msg, size_t size, int *pos, const char *fmt, ...) {
+    va_list args;
+    int written;
+
+    if ((size_t)*pos >= size - 1) {
+        return;
+    }
+    va_start(args, fmt);
+    written = vsnprintf(msg + *pos, size - (size_t)*pos, fmt, args);
+    va_end(args);
+    if (written < 0) {
+        return;
+    }
+    *pos += written;
+    if ((size_t)*pos > size - 1) {
+        *pos = (int)(size - 1);
+    }
 }
 
 int deadlock_init(const config_t *cfg, pthread_mutex_t **locks, int ordered_mode) {
@@ -92,11 +116,12 @@ static void record_acquired(int tid, int bid) {
     log_event("Is parcacigi %s, %c kilidini aldi", thread_name(tid), buffer_name(bid));
 }
 
-/* Bekleme kaydını siler, bekleme süresini döndürür. */
+/* Kilit bekleme kaydını siler, bekleme süresini döndürür. */
 static long long clear_wait(int tid) {
     long long waited;
 
     pthread_mutex_lock(&table_mutex);
+    lock_stats[states[tid].bid].waiters--;
     waited = now_ms() - states[tid].since;
     states[tid].kind = WAIT_NONE;
     states[tid].bid = -1;
@@ -144,6 +169,11 @@ int tracked_lock(int tid, int bid) {
     states[tid].since = now_ms();
     states[tid].blocked_reported = 0;
     lock_stats[bid].waits++;
+    /* çekişme, monitor taramasında değil beklemeye girerken ölçülür; kısa beklemeler kaçmaz */
+    lock_stats[bid].waiters++;
+    if (lock_stats[bid].waiters > lock_stats[bid].max_waiters) {
+        lock_stats[bid].max_waiters = lock_stats[bid].waiters;
+    }
     pthread_mutex_unlock(&table_mutex);
 
     /* kayıt her zaman aşımında silinmez; silinirse izleme thread'i kenarı göremeyebilir */
@@ -159,10 +189,8 @@ int tracked_lock(int tid, int bid) {
             metrics_wait(tid, 1, clear_wait(tid));
             return 1;
         }
-        if (stop_requested()) {
-            metrics_wait(tid, 1, clear_wait(tid));
-            return 1;
-        }
+        /* iptal önce kontrol edilir: kurban süre biterken seçildiyse de geri alma yapılır,
+           böylece sayılan her kilitlenmenin bir geri alması olur */
         pthread_mutex_lock(&table_mutex);
         cancel = states[tid].cancel;
         pthread_mutex_unlock(&table_mutex);
@@ -170,6 +198,10 @@ int tracked_lock(int tid, int bid) {
             metrics_wait(tid, 1, clear_wait(tid));
             accept_rollback(tid);
             return 2;
+        }
+        if (stop_requested()) {
+            metrics_wait(tid, 1, clear_wait(tid));
+            return 1;
         }
     }
 }
@@ -303,25 +335,24 @@ static void handle_cycle(const int cycle[], int len, char *msg, size_t size) {
     states[victim].cancel = 1;
     states[victim].victim_count++;
 
-    pos = snprintf(msg, size, "!!! OLUMCUL KILITLENME: ");
+    pos = 0;
+    append(msg, size, &pos, "!!! OLUMCUL KILITLENME: ");
     for (int i = 0; i < len; i++) {
-        pos += snprintf(msg + pos, size - (size_t)pos, "%s -> ", thread_name(cycle[i]));
+        append(msg, size, &pos, "%s -> ", thread_name(cycle[i]));
     }
-    pos += snprintf(msg + pos, size - (size_t)pos, "%s (", thread_name(cycle[0]));
+    append(msg, size, &pos, "%s (", thread_name(cycle[0]));
     for (int i = 0; i < len; i++) {
         int t = cycle[i];
-        int wanted = states[t].bid;
 
         for (int b = 0; b < config->buffer_count; b++) {
             if (holder[b] == t) {
-                pos += snprintf(msg + pos, size - (size_t)pos, "%s: %c'yi tutuyor, ",
-                                thread_name(t), buffer_name(b));
+                append(msg, size, &pos, "%s: %c'yi tutuyor, ", thread_name(t), buffer_name(b));
             }
         }
-        pos += snprintf(msg + pos, size - (size_t)pos, "%c'yi bekliyor%s", buffer_name(wanted),
-                        i + 1 < len ? " | " : ")");
+        append(msg, size, &pos, "%c'yi bekliyor%s", buffer_name(states[t].bid),
+               i + 1 < len ? " | " : ")");
     }
-    snprintf(msg + pos, size - (size_t)pos, " -> kurban: %s", thread_name(victim));
+    append(msg, size, &pos, " -> kurban: %s", thread_name(victim));
 }
 
 /* Tampon gözleri çok örnekli kaynaktır, çevrim tek başına kilitlenme demek değildir.
@@ -377,50 +408,43 @@ static uint64_t find_stuck_threads(long long now) {
     return stuck;
 }
 
-/* Tampon bağımlılığından doğan kilitlenmeyi raporlar. table_mutex tutulurken çağrılır. */
+/* Tampon bağımlılığından doğan kilitlenmeyi raporlar. Sadece "takılı thread yok"tan "var"a
+   geçişte sayılır; takılı küme kilitlenme sürerken değişse de aynı olaydır.
+   table_mutex tutulurken çağrılır. */
 static void handle_stuck(uint64_t stuck, char *msg, size_t size) {
-    int pos;
+    int pos = 0;
     int first = 1;
 
-    if (stuck == last_stuck) {
-        msg[0] = '\0';
-        return;
-    }
-    last_stuck = stuck;
+    msg[0] = '\0';
     if (stuck == 0) {
-        msg[0] = '\0';
+        stuck_active = 0;
         return;
     }
-    deadlock_count++;
-    pos = snprintf(msg, size, "!!! TAMPON KILITLENMESI: hicbir thread uyandiramiyor (");
+    if (stuck_active) {
+        return;
+    }
+    stuck_active = 1;
+    buffer_deadlock_count++;
+    append(msg, size, &pos, "!!! TAMPON KILITLENMESI: hicbir thread uyandiramiyor (");
     for (int i = 0; i < config->thread_count; i++) {
         if (stuck & ((uint64_t)1 << i)) {
-            pos += snprintf(msg + pos, size - (size_t)pos, "%s%s: %c %s", first ? "" : " | ",
-                            thread_name(i), buffer_name(states[i].bid),
-                            states[i].kind == WAIT_SLOT ? "dolu" : "bos");
+            append(msg, size, &pos, "%s%s: %c %s", first ? "" : " | ", thread_name(i),
+                   buffer_name(states[i].bid), states[i].kind == WAIT_SLOT ? "dolu" : "bos");
             first = 0;
         }
     }
-    snprintf(msg + pos, size - (size_t)pos, ")");
+    append(msg, size, &pos, ")");
 }
 
-/* Eşik süreden uzun bekleyen thread'leri her bekleme için bir kez raporlar ve kilit başına
-   aynı anda bekleyen thread sayısının en yükseğini (çekişme) günceller. */
+/* Eşik süreden uzun bekleyen thread'leri her bekleme için bir kez raporlar. */
 static void check_blocked(long long now) {
     char line[128];
-    int waiters[MAX_BUFFERS] = {0};
 
     for (int i = 0; i < config->thread_count; i++) {
         thread_state_t *s = &states[i];
         long long waited = now - s->since;
 
-        if (s->kind == WAIT_NONE) {
-            continue;
-        }
-        if (s->kind == WAIT_LOCK) {
-            waiters[s->bid]++;
-        }
-        if (waited < BLOCKED_MS || s->blocked_reported) {
+        if (s->kind == WAIT_NONE || waited < BLOCKED_MS || s->blocked_reported) {
             continue;
         }
         s->blocked_reported = 1;
@@ -435,18 +459,13 @@ static void check_blocked(long long now) {
         /* log_event kendi kilidini alır; table_mutex -> log sırası her yerde aynıdır */
         log_event("%s", line);
     }
-    for (int b = 0; b < config->buffer_count; b++) {
-        if (waiters[b] > lock_stats[b].max_waiters) {
-            lock_stats[b].max_waiters = waiters[b];
-        }
-    }
 }
 
 /* İzleme thread'i: 100 ms'de bir kaynak tablosunu tarar. */
 static void *monitor_run(void *arg) {
     int edge[MAX_THREADS][MAX_THREADS];
     int cycle[MAX_THREADS];
-    char msg[1024];
+    char msg[2048];
     int running = 1;
 
     (void)arg;
@@ -457,6 +476,13 @@ static void *monitor_run(void *arg) {
         long long now = now_ms();
         int len;
 
+        running = monitor_running;
+        msg[0] = '\0';
+        /* süre bitince thread'ler zaten kapanıyor; bu sırada görülen bekleme tespit sayılmaz */
+        if (stop_requested()) {
+            pthread_mutex_unlock(&table_mutex);
+            continue;
+        }
         check_blocked(now);
         build_wait_for_graph(edge);
         len = find_cycle(edge, cycle);
@@ -465,13 +491,11 @@ static void *monitor_run(void *arg) {
         } else {
             handle_stuck(find_stuck_threads(now), msg, sizeof msg);
         }
-        running = monitor_running;
         pthread_mutex_unlock(&table_mutex);
 
         if (msg[0] != '\0') {
             log_event("%s", msg);
         }
-        msg[0] = '\0';
     }
     return NULL;
 }
@@ -487,17 +511,21 @@ int monitor_start(void) {
     return 0;
 }
 
-/* İzleme thread'ini durdurur ve kilit başına çekişme özetini basar. */
 void monitor_stop(void) {
     pthread_mutex_lock(&table_mutex);
     monitor_running = 0;
     pthread_mutex_unlock(&table_mutex);
     pthread_join(monitor_thread, NULL);
+}
 
+void deadlock_print_contention(FILE *out) {
+    pthread_mutex_lock(&table_mutex);
     for (int b = 0; b < config->buffer_count; b++) {
-        log_summary("CEKISME %c: kilit %lld kez beklendi, ayni anda en fazla %d thread bekledi",
-                    buffer_name(b), lock_stats[b].waits, lock_stats[b].max_waiters);
+        fprintf(out, "CEKISME %c: kilit %lld kez beklendi, ayni anda en fazla %d thread bekledi\n",
+                buffer_name(b), lock_stats[b].waits, lock_stats[b].max_waiters);
     }
+    fprintf(out, "Tampon kilitlenmesi: %d\n", buffer_deadlock_count);
+    pthread_mutex_unlock(&table_mutex);
 }
 
 void deadlock_stats(int *deadlocks, int *rollbacks) {
